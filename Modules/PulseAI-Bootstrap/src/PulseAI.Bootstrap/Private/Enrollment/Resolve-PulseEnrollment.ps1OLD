@@ -1,0 +1,212 @@
+function Resolve-PulseEnrollment {
+
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$SystemRoot
+    )
+
+    $ErrorActionPreference = "Stop"
+
+    Write-Host "[Probe] Resolve-PulseEnrollment START" -ForegroundColor Cyan
+
+    $computerName = $env:COMPUTERNAME
+
+    # ------------------------------------------------------------
+    # Paths (FIXED: use injected SystemRoot)
+    # ------------------------------------------------------------
+
+    if (-not (Test-Path -LiteralPath $SystemRoot)) {
+        throw "[PulseAI] SystemRoot path does not exist → $SystemRoot"
+    }
+
+    $configDir  = Join-Path $SystemRoot ".pulseai\Config"
+    $configFile = Join-Path $configDir "enrollment.json"
+
+    Write-Host "[Probe] ConfigFile = $configFile" -ForegroundColor DarkGray
+
+    # ------------------------------------------------------------
+    # Existing enrollment (STRICT)
+    # ------------------------------------------------------------
+
+    if (Test-Path -LiteralPath $configFile) {
+
+        Write-Host "[Probe] Existing enrollment found" -ForegroundColor Yellow
+
+        try {
+            $raw = Get-Content -LiteralPath $configFile -Raw
+
+            if ([string]::IsNullOrWhiteSpace($raw)) {
+                throw "Empty config"
+            }
+
+            $data = $raw | ConvertFrom-Json
+
+            if (
+                -not $data.ModuleRoot -or
+                -not $data.Name -or
+                -not $data.Icon
+            ) {
+                throw "Invalid config structure"
+            }
+
+            if (-not (Test-Path -LiteralPath $data.ModuleRoot)) {
+                throw "ModuleRoot path invalid"
+            }
+
+            Write-Host "[Probe] Enrollment valid" -ForegroundColor Green
+
+            return [pscustomobject]@{
+                ComputerName = $computerName
+                Name         = [string]$data.Name
+                Icon         = [string]$data.Icon
+                ModuleRoot   = [string]$data.ModuleRoot
+                IsEnrolled   = $true
+            }
+        }
+        catch {
+            Write-Host "[PulseAI] Invalid enrollment config → resetting" -ForegroundColor Yellow
+            Remove-Item -LiteralPath $configFile -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # ------------------------------------------------------------
+    # Defaults
+    # ------------------------------------------------------------
+
+    $defaultModuleRoot = Join-Path $SystemRoot "Modules"
+
+    Write-Host "[Probe] Default ModuleRoot = $defaultModuleRoot" -ForegroundColor DarkGray
+
+    # ------------------------------------------------------------
+    # Interactive enrollment
+    # ------------------------------------------------------------
+
+    Write-Host ""
+    Write-Host "========================================" -ForegroundColor DarkGray
+    Write-Host "        PulseAI Enrollment              " -ForegroundColor Cyan
+    Write-Host "========================================" -ForegroundColor DarkGray
+    Write-Host ""
+
+    Write-Host "Machine detected: " -NoNewline
+    Write-Host $computerName -ForegroundColor Green
+    Write-Host ""
+
+    try {
+
+        # ------------------------------------------------------------
+        # Machine Name
+        # ------------------------------------------------------------
+
+        $name = Invoke-PulsePrompt `
+            -Type "Text" `
+            -Title "Machine name [$computerName]" `
+            -Default $computerName
+
+        if ([string]::IsNullOrWhiteSpace($name)) {
+            $name = $computerName
+        }
+
+        $name = ($name -split '\s+')[0]
+
+        # ------------------------------------------------------------
+        # ModuleRoot (ENTER = default)
+        # ------------------------------------------------------------
+
+        $moduleRoot = Invoke-PulsePrompt `
+            -Type "Text" `
+            -Title "ModuleRoot [$defaultModuleRoot]" `
+            -Default $defaultModuleRoot
+
+        if ([string]::IsNullOrWhiteSpace($moduleRoot)) {
+            $moduleRoot = $defaultModuleRoot
+        }
+
+        $moduleRoot = $moduleRoot.Trim()
+
+        if (-not (Test-Path -LiteralPath $moduleRoot)) {
+
+            Write-Host ""
+            Write-Host "Path does not exist. Creating..." -ForegroundColor Yellow
+
+            New-Item -ItemType Directory -Path $moduleRoot -Force | Out-Null
+        }
+
+        # ------------------------------------------------------------
+        # Icon selection (RESTORED LEGACY UX)
+        # ------------------------------------------------------------
+
+        $options = @(
+            "🏠 Home",
+            "🏢 Work",
+            "🏫 School",
+            "💻 Laptop",
+            "🖥️ Desktop",
+            "🗄️ Server",
+            "⚙️ Dev",
+            "🔬 Lab",
+            "🧠 Brain",
+            "Custom emoji"
+        )
+
+        $selection = Read-PulseMenuSelection `
+            -Title "Select machine icon:" `
+            -Options $options `
+            -DefaultIndex 0
+
+        $icon = "💻"
+
+        switch ($selection) {
+            0 { $icon = "🏠" }
+            1 { $icon = "🏢" }
+            2 { $icon = "🏫" }
+            3 { $icon = "💻" }
+            4 { $icon = "🖥️" }
+            5 { $icon = "🗄️" }
+            6 { $icon = "⚙️" }
+            7 { $icon = "🔬" }
+            8 { $icon = "🧠" }
+            9 {
+                $custom = Read-Host "Enter custom emoji"
+                if ($custom) { $icon = $custom }
+            }
+        }
+
+        # Normalize
+        $icon = ($icon -split '\s+')[0]
+
+        # ------------------------------------------------------------
+        # Persist (ONLY after full success)
+        # ------------------------------------------------------------
+
+        if (-not (Test-Path -LiteralPath $configDir)) {
+            New-Item -ItemType Directory -Path $configDir -Force | Out-Null
+        }
+
+        $persist = @{
+            Name       = $name
+            Icon       = $icon
+            ModuleRoot = $moduleRoot
+        }
+
+        $persist |
+            ConvertTo-Json -Depth 5 |
+            Set-Content -LiteralPath $configFile
+
+        Write-Host ""
+        Write-Host "✔ Enrollment completed" -ForegroundColor Green
+
+        Write-Host "[Probe] Resolve-PulseEnrollment END" -ForegroundColor Cyan
+
+        return [pscustomobject]@{
+            ComputerName = $computerName
+            Name         = $name
+            Icon         = $icon
+            ModuleRoot   = $moduleRoot
+            IsEnrolled   = $true
+        }
+    }
+    catch {
+        throw "[PulseAI] Enrollment failed: $($_.Exception.Message)"
+    }
+}
