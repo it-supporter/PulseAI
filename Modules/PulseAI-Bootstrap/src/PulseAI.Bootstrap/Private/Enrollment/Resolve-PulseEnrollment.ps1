@@ -23,7 +23,15 @@ function Resolve-PulseEnrollment {
     $configDir  = Join-Path $SystemRoot ".pulseai\Config"
     $configFile = Join-Path $configDir "enrollment.json"
 
+    # Deterministic ModuleRoot (NO USER INPUT)
+    $moduleRoot = Join-Path $SystemRoot "Modules"
+
+    if (-not (Test-Path -LiteralPath $moduleRoot)) {
+        throw "[PulseAI] ModuleRoot missing → $moduleRoot"
+    }
+
     Write-Host "[Probe] ConfigFile = $configFile" -ForegroundColor DarkGray
+    Write-Host "[Probe] ModuleRoot = $moduleRoot" -ForegroundColor DarkGray
 
     # ------------------------------------------------------------
     # Existing enrollment
@@ -43,15 +51,10 @@ function Resolve-PulseEnrollment {
             $data = $raw | ConvertFrom-Json
 
             if (
-                -not $data.ModuleRoot -or
                 -not $data.Name -or
                 -not $data.Icon
             ) {
                 throw "Invalid config structure"
-            }
-
-            if (-not (Test-Path -LiteralPath $data.ModuleRoot)) {
-                throw "ModuleRoot path invalid"
             }
 
             Write-Host "[Probe] Enrollment valid" -ForegroundColor Green
@@ -60,7 +63,7 @@ function Resolve-PulseEnrollment {
                 ComputerName = $computerName
                 Name         = [string]$data.Name
                 Icon         = [string]$data.Icon
-                ModuleRoot   = [string]$data.ModuleRoot
+                ModuleRoot   = $moduleRoot
                 IsEnrolled   = $true
             }
         }
@@ -69,14 +72,6 @@ function Resolve-PulseEnrollment {
             Remove-Item -LiteralPath $configFile -Force -ErrorAction SilentlyContinue
         }
     }
-
-    # ------------------------------------------------------------
-    # Defaults
-    # ------------------------------------------------------------
-
-    $defaultModuleRoot = Join-Path $SystemRoot "Modules"
-
-    Write-Host "[Probe] Default ModuleRoot = $defaultModuleRoot" -ForegroundColor DarkGray
 
     # ------------------------------------------------------------
     # Interactive check
@@ -122,30 +117,7 @@ function Resolve-PulseEnrollment {
         $name = ($name -split '\s+')[0]
 
         # ------------------------------------------------------------
-        # ModuleRoot
-        # ------------------------------------------------------------
-
-        if (-not $isInteractive) {
-            $moduleRoot = $defaultModuleRoot
-        }
-        else {
-            $input = Read-Host "ModuleRoot [$defaultModuleRoot]"
-            if ([string]::IsNullOrWhiteSpace($input)) {
-                $moduleRoot = $defaultModuleRoot
-            }
-            else {
-                $moduleRoot = $input.Trim()
-            }
-        }
-
-        if (-not (Test-Path -LiteralPath $moduleRoot)) {
-            Write-Host ""
-            Write-Host "Path does not exist. Creating..." -ForegroundColor Yellow
-            New-Item -ItemType Directory -Path $moduleRoot -Force | Out-Null
-        }
-
-        # ------------------------------------------------------------
-        # Icon selection (FIXED MENU LOOP)
+        # Icon selection
         # ------------------------------------------------------------
 
         $options = @(
@@ -189,19 +161,10 @@ function Resolve-PulseEnrollment {
                     $key = [Console]::ReadKey($true)
 
                     switch ($key.Key) {
-                        'UpArrow' {
-                            if ($index -gt 0) { $index-- }
-                        }
-                        'DownArrow' {
-                            if ($index -lt ($options.Count - 1)) { $index++ }
-                        }
-                        'Enter' {
-                            $selectionMade = $true
-                        }
-                        'Escape' {
-                            $selectionMade = $true
-                            $index = 0
-                        }
+                        'UpArrow'   { if ($index -gt 0) { $index-- } }
+                        'DownArrow' { if ($index -lt ($options.Count - 1)) { $index++ } }
+                        'Enter'     { $selectionMade = $true }
+                        'Escape'    { $selectionMade = $true; $index = 0 }
                     }
 
                     if (-not $selectionMade) {
@@ -252,9 +215,8 @@ function Resolve-PulseEnrollment {
         }
 
         $persist = @{
-            Name       = $name
-            Icon       = $icon
-            ModuleRoot = $moduleRoot
+            Name = $name
+            Icon = $icon
         }
 
         $persist |
