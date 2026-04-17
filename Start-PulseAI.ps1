@@ -3,6 +3,59 @@
 # System Entry Point (STRICT DTO BOUNDARY)
 # ============================================================
 
+param(
+    [switch]$ProfileMode
+)
+
+# ------------------------------------------------------------
+# PROFILE MODE (lightweight, no runtime boot)
+# ------------------------------------------------------------
+
+if ($ProfileMode) {
+
+    $SystemRoot     = Split-Path -Parent $PSCommandPath
+    $PulseEntryPath = $PSCommandPath
+    $configPath     = Join-Path $SystemRoot ".pulseai\Config\profile.json"
+
+    if (-not (Test-Path -LiteralPath $configPath)) {
+        return
+    }
+
+    try {
+        $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+    }
+    catch {
+        return
+    }
+
+    # ------------------------------------------------------------
+    # Alias
+    # ------------------------------------------------------------
+
+    if ($config.AliasEnabled) {
+
+        function Invoke-PulseAI {
+            param(
+                [Parameter(ValueFromRemainingArguments = $true)]
+                $Arguments
+            )
+            & $PulseEntryPath @Arguments
+        }
+
+        Set-Alias -Name pai -Value Invoke-PulseAI -Scope Global
+    }
+
+    # ------------------------------------------------------------
+    # Autostart
+    # ------------------------------------------------------------
+
+    if ($config.AutoStart) {
+        & $PulseEntryPath
+    }
+
+    return
+}
+
 Write-Host ">>> LOADED FILE: Start-PulseAI.ps1 (DEV VERSION)" -ForegroundColor Red
 
 function Start-PulseAI {
